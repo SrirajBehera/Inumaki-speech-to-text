@@ -12,6 +12,7 @@ from audio_processing import process_audio
 from pynput import keyboard
 from vad import SileroVAD
 from transcribe import Transcriber
+from injector import inject_text
 
 # -----------------------------
 # Logging
@@ -223,29 +224,6 @@ class WisprClone(rumps.App):
             daemon=True
         ).start()
 
-        # with tempfile.NamedTemporaryFile(
-        #     suffix=".wav",
-        #     delete=False
-        # ) as f:
-
-        #     tmp_path = f.name
-
-        # logging.info(f"Saving temp audio: {tmp_path}")
-
-        # with wave.open(tmp_path, 'wb') as wf:
-        #     wf.setnchannels(CHANNELS)
-        #     wf.setsampwidth(
-        #         self.audio.get_sample_size(FORMAT)
-        #     )
-        #     wf.setframerate(RATE)
-        #     wf.writeframes(b''.join(self.frames))
-
-        # threading.Thread(
-        #     target=self._run_transcription,
-        #     args=(tmp_path,),
-        #     daemon=True
-        # ).start()
-
     # ----------------------------------------
     # TRANSCRIPTION
     # ----------------------------------------
@@ -283,24 +261,12 @@ class WisprClone(rumps.App):
     # ----------------------------------------
     def _type_text(self, text):
 
-        logging.info("Injecting text into active app")
+        logging.info(
+            "Injecting text into active app"
+        )
 
-        try:
-            process = subprocess.Popen(
-                ['pbcopy'],
-                stdin=subprocess.PIPE
-            )
-
-            process.communicate(text.encode('utf-8'))
-
-            time.sleep(0.1)
-
-            os.system(
-                """osascript -e 'tell application "System Events" to keystroke "v" using command down'"""
-            )
-
-        except Exception as e:
-            logging.exception(e)
+        inject_text(text)
+        
 
     @rumps.clicked("Quit")
     def quit_app(self, _):
