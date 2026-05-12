@@ -31,17 +31,11 @@ class TranscriptionResult:
 class Transcriber:
 
     def __init__(self, model_size: str = WHISPER_MODEL_SIZE):
-        logger.info(f"Loading streaming model: {model_size}")
-        self.streaming_model = WhisperModel(
+        logger.info(f"Loading Whisper model: {model_size}")
+        self.model = WhisperModel(
             model_size, device="auto", compute_type="int8"
         )
-        logger.info("Streaming model loaded")
-
-        logger.info("Loading final model (CPU)")
-        self.final_model = WhisperModel(
-            model_size, device="cpu", compute_type="int8"
-        )
-        logger.info("Final model loaded")
+        logger.info("Whisper model loaded")
 
     # ── Streaming (fast, beam=1) ────────────────────────
 
@@ -54,7 +48,7 @@ class Transcriber:
         logger.info(f"[Streaming] transcribing: {audio_path}")
 
         def _run(prompt):
-            segments, _ = self.streaming_model.transcribe(
+            segments, _ = self.model.transcribe(
                 audio_path,
                 beam_size=1,
                 best_of=1,
@@ -96,7 +90,7 @@ class Transcriber:
         logger.info(f"[Final] transcribing: {audio_path}")
 
         def _run(prompt):
-            segments, _ = self.final_model.transcribe(
+            segments, _ = self.model.transcribe(
                 audio_path,
                 beam_size=5,
                 language="en",

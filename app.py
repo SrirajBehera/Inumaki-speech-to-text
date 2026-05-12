@@ -17,6 +17,7 @@ import threading
 import numpy as np
 import rumps
 import soundfile as sf
+from PyObjCTools import AppHelper
 
 from audio_processing import process_audio
 from config import MIN_RECORDING_SECONDS, RATE, WHISPER_MODEL_SIZE, PUNCTUATION_ENABLED
@@ -61,9 +62,16 @@ class WisprClone(rumps.App):
     def __init__(self, final_only: bool = False):
         super().__init__("🎙️", quit_button=None)
 
+        self._llm_enabled = False
+        self._streaming_enabled = not final_only
+
         self.toggle_menu = rumps.MenuItem("Start Recording", callback=self.toggle_recording_ui)
         self.status_menu = rumps.MenuItem("Status: Ready")
         self.duration_menu = rumps.MenuItem("Duration: 00:00")
+        
+        self.llm_menu = rumps.MenuItem("✨ LLM Text Repair: OFF", callback=self.toggle_llm)
+        self.streaming_menu = rumps.MenuItem("⚡️ Live Streaming: ON" if self._streaming_enabled else "⚡️ Live Streaming: OFF", callback=self.toggle_streaming)
+        
         self.quit_menu = rumps.MenuItem("Quit Wispr", callback=self.quit_app)
         
         self.menu = [
@@ -71,6 +79,9 @@ class WisprClone(rumps.App):
             "-",
             self.status_menu,
             self.duration_menu,
+            "-",
+            self.llm_menu,
+            self.streaming_menu,
             "-",
             self.quit_menu
         ]
@@ -118,10 +129,26 @@ class WisprClone(rumps.App):
 
         self._recording = False
         self._hotkeys.start()
+        
+        self._overlay.update_flags(self._streaming_enabled, self._llm_enabled)
 
         logger.info(f"Wispr Clone ready [mode={'final-only' if final_only else 'streaming'}]")
 
     # ── UI Callbacks ───────────────────────────────────────
+
+    def toggle_llm(self, sender):
+        self._llm_enabled = not self._llm_enabled
+        sender.title = "✨ LLM Text Repair: ON" if self._llm_enabled else "✨ LLM Text Repair: OFF"
+        logger.info(f"LLM Processing set to {self._llm_enabled}")
+        self._overlay.update_flags(self._streaming_enabled, self._llm_enabled)
+
+    def toggle_streaming(self, sender):
+        self._streaming_enabled = not self._streaming_enabled
+        sender.title = "⚡️ Live Streaming: ON" if self._streaming_enabled else "⚡️ Live Streaming: OFF"
+        self._final_only = not self._streaming_enabled
+        self._correction._final_only = self._final_only
+        logger.info(f"Streaming mode set to {self._streaming_enabled}")
+        self._overlay.update_flags(self._streaming_enabled, self._llm_enabled)
 
     def toggle_recording_ui(self, _):
         if self._recording:
@@ -167,11 +194,10 @@ class WisprClone(rumps.App):
 
         logger.info("=== STOP RECORDING ===")
         self._recording = False
-        self.title = "⏳"
-        
+        AppHelper.callAfter(setattr, self, 'title', "⏳")
         self.timer.stop()
-        self.toggle_menu.title = "Start Recording"
-        self.status_menu.title = "Status: ⏳ Transcribing..."
+        AppHelper.callAfter(setattr, self.toggle_menu, 'title', "Start Recording")
+        AppHelper.callAfter(setattr, self.status_menu, 'title', "Status: ⏳ Transcribing...")
 
         self._streaming.stop()
 
@@ -183,8 +209,8 @@ class WisprClone(rumps.App):
 
         if duration < MIN_RECORDING_SECONDS:
             logger.info("Too short — ignoring")
-            self.title = "🎙️"
-            self.status_menu.title = "Status: Ready"
+            AppHelper.callAfter(setattr, self, 'title', "🎙️")
+            AppHelper.callAfter(setattr, self.status_menu, 'title', "Status: Ready")
             self._overlay.hide()
             return
 
@@ -234,6 +260,14 @@ class WisprClone(rumps.App):
                 import formatting
                 final_text = formatting.apply_formatting(final_text)
 
+            # Phase 9: AI Text Repair Layer
+            if self._llm_enabled and final_text:
+                AppHelper.callAfter(setattr, self.status_menu, 'title', "Status: 🧠 LLM Processing...")
+                import llm
+                logger.info("[Final] running LLM text repair...")
+                final_text = llm.process_text_with_llm(final_text)
+                AppHelper.callAfter(setattr, self.status_menu, 'title', "Status: ⏳ Transcribing...")
+
             # Improvement 5: punctuation restoration
             if PUNCTUATION_ENABLED and final_text:
                 final_text = restore_punctuation(final_text)
@@ -250,8 +284,8 @@ class WisprClone(rumps.App):
             logger.exception(e)
 
         finally:
-            self.title = "🎙️"
-            self.status_menu.title = "Status: Ready"
+            AppHelper.callAfter(setattr, self, 'title', "🎙️")
+            AppHelper.callAfter(setattr, self.status_menu, 'title', "Status: Ready")
             # Keep overlay visible briefly so user can read final text
             threading.Timer(2.0, self._overlay.hide).start()
             if tmp_path and os.path.exists(tmp_path):

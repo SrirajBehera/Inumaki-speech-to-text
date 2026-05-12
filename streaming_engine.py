@@ -69,6 +69,8 @@ class StreamingEngine:
 
     def stop(self):
         self._active = False
+        if self._thread and self._thread.is_alive():
+            self._thread.join()
         logger.info("[StreamingEngine] stopped")
 
     # ── Main loop ────────────────────────────────────────
@@ -106,7 +108,8 @@ class StreamingEngine:
             logger.info("[StreamingEngine] Window rolled. Forcing endpoint.")
             self._correction.flush()
             self._correction.commit_window()
-            self._recorder.clear()
+            if not self._correction._final_only:
+                self._recorder.clear()
             return
 
         logger.info(
@@ -119,13 +122,14 @@ class StreamingEngine:
         # PHASE 4: Smart Endpointing
         # If there is a pause in speech (>600ms) or no speech at all,
         # we consider the phrase finished. Flush, commit, and clear buffer.
-        if speech is None or trailing_silence_ms > 600:
-            if self._correction._prev_hypothesis:  # only endpoint if we actually typed something
-                logger.info(f"[StreamingEngine] Smart Endpoint (silence: {trailing_silence_ms:.0f}ms)")
-                self._correction.flush()
-                self._correction.commit_window()
-                self._recorder.clear()
-                return # Must return so we don't transcribe the wiped audio!
+        if not self._correction._final_only:
+            if speech is None or trailing_silence_ms > 600:
+                if self._correction._prev_hypothesis:  # only endpoint if we actually typed something
+                    logger.info(f"[StreamingEngine] Smart Endpoint (silence: {trailing_silence_ms:.0f}ms)")
+                    self._correction.flush()
+                    self._correction.commit_window()
+                    self._recorder.clear()
+                    return # Must return so we don't transcribe the wiped audio!
 
         if speech is None:
             return

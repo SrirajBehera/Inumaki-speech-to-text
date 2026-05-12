@@ -43,7 +43,7 @@ CONTEXT_MAX_AGE_HOURS  = 2       # ignore context older than this
 
 # ── UI overlay ────────────────────────────
 OVERLAY_WIDTH         = 620
-OVERLAY_HEIGHT        = 70
+OVERLAY_HEIGHT        = 100
 OVERLAY_BOTTOM_MARGIN = 80    # px from bottom of screen
 OVERLAY_FONT_SIZE     = 17
 OVERLAY_CORNER_RADIUS = 14.0

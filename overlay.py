@@ -19,15 +19,20 @@ from AppKit import (
     NSObject,
     NSPanel,
     NSTextField,
+    NSTextView,
+    NSScrollView,
     NSColor,
     NSFont,
     NSScreen,
     NSBackingStoreBuffered,
     NSStatusWindowLevel,
     NSTextAlignmentCenter,
+    NSTextAlignmentLeft,
     NSVisualEffectView,
     NSVisualEffectBlendingModeBehindWindow,
     NSVisualEffectStateActive,
+    NSViewWidthSizable,
+    NSLineBreakByWordWrapping,
 )
 
 from config import (
@@ -104,26 +109,57 @@ class TranscriptOverlay(NSObject):
         vfx.layer().setMasksToBounds_(True)
         content.addSubview_(vfx)
 
-        # Label
-        pad = 16
-        lh  = 34
-        ly  = (OVERLAY_HEIGHT - lh) / 2
-        self._label = NSTextField.alloc().initWithFrame_(
-            ((pad, ly), (OVERLAY_WIDTH - pad * 2, lh))
+        pad = 20
+        status_h = 20
+        
+        # Scrollable Text View
+        # Increase Y origin and reduce height to accommodate bigger HUD
+        sv_frame = ((pad, status_h + 12), (OVERLAY_WIDTH - pad * 2, OVERLAY_HEIGHT - status_h - pad - 12))
+        scroll_view = NSScrollView.alloc().initWithFrame_(sv_frame)
+        scroll_view.setDrawsBackground_(False)
+        scroll_view.setHasVerticalScroller_(True)
+        scroll_view.setHasHorizontalScroller_(False)
+        scroll_view.setAutohidesScrollers_(True)
+
+        content_size = scroll_view.contentSize()
+        text_view = NSTextView.alloc().initWithFrame_(((0, 0), content_size))
+        text_view.setMinSize_((0, 0))
+        text_view.setMaxSize_((1e7, 1e7))
+        text_view.setVerticallyResizable_(True)
+        text_view.setHorizontallyResizable_(False)
+        text_view.setAutoresizingMask_(NSViewWidthSizable)
+        
+        # Premium feel: add some padding inside the text area
+        text_view.setTextContainerInset_((0, 5)) 
+        
+        text_view.textContainer().setContainerSize_((content_size.width, 1e7))
+        text_view.textContainer().setWidthTracksTextView_(True)
+        text_view.textContainer().setLineBreakMode_(NSLineBreakByWordWrapping)
+        
+        text_view.setEditable_(False)
+        text_view.setSelectable_(False)
+        text_view.setDrawsBackground_(False)
+        text_view.setTextColor_(NSColor.whiteColor())
+        # Use a slightly heavier font for readability
+        text_view.setFont_(NSFont.systemFontOfSize_weight_(OVERLAY_FONT_SIZE, 0.4))
+        text_view.setAlignment_(NSTextAlignmentLeft)
+        
+        scroll_view.setDocumentView_(text_view)
+        content.addSubview_(scroll_view)
+        self._text_view = text_view
+
+        # Status Label
+        self._status_label = NSTextField.alloc().initWithFrame_(
+            ((pad, 8), (OVERLAY_WIDTH - pad * 2, status_h))
         )
-        self._label.setEditable_(False)
-        self._label.setBordered_(False)
-        self._label.setDrawsBackground_(False)
-        self._label.setTextColor_(NSColor.whiteColor())
-        self._label.setFont_(
-            NSFont.systemFontOfSize_weight_(OVERLAY_FONT_SIZE, 0.3)
-        )
-        self._label.setAlignment_(NSTextAlignmentCenter)
-        self._label.setStringValue_("")
-        # Truncate head so the newest words are always visible
-        self._label.cell().setLineBreakMode_(4)   # NSLineBreakByTruncatingHead
-        self._label.cell().setScrollable_(False)
-        content.addSubview_(self._label)
+        self._status_label.setEditable_(False)
+        self._status_label.setBordered_(False)
+        self._status_label.setDrawsBackground_(False)
+        self._status_label.setTextColor_(NSColor.colorWithWhite_alpha_(1.0, 0.5))
+        self._status_label.setFont_(NSFont.systemFontOfSize_(10))
+        self._status_label.setAlignment_(NSTextAlignmentCenter)
+        self._status_label.setStringValue_("Streaming: ON  |  LLM: ON")
+        content.addSubview_(self._status_label)
 
         logger.info("[Overlay] built")
 
@@ -134,6 +170,15 @@ class TranscriptOverlay(NSObject):
         """Call from any thread — dispatches to main thread."""
         self.performSelectorOnMainThread_withObject_waitUntilDone_(
             "applyText:", text or "", False
+        )
+
+    @objc.python_method
+    def update_flags(self, streaming: bool, llm: bool):
+        s_text = "ON" if streaming else "OFF"
+        l_text = "ON" if llm else "OFF"
+        text = f"Live Streaming: {s_text}  |  LLM Processing: {l_text}"
+        self.performSelectorOnMainThread_withObject_waitUntilDone_(
+            "applyFlags:", text, False
         )
 
     @objc.python_method
@@ -148,10 +193,14 @@ class TranscriptOverlay(NSObject):
             "doHide:", None, False
         )
 
-    # ── Main-thread selectors ────────────────────────────
+    # ── Main thread selectors ────────────────────────────────
 
     def applyText_(self, text):
-        self._label.setStringValue_(text)
+        self._text_view.setString_(text)
+        self._text_view.scrollToEndOfDocument_(None)
+
+    def applyFlags_(self, text):
+        self._status_label.setStringValue_(text)
 
     def doShow_(self, _):
         self._panel.orderFront_(None)

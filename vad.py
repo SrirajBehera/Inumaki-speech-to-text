@@ -7,6 +7,8 @@ from silero_vad import (
     get_speech_timestamps
 )
 
+import threading
+
 logger = logging.getLogger(__name__)
 
 class SileroVAD:
@@ -14,6 +16,7 @@ class SileroVAD:
     def __init__(self):
         logger.info("Loading Silero VAD model")
         self.model = load_silero_vad()
+        self._lock = threading.Lock()
         logger.info("Silero VAD loaded")
 
     def filter_speech(
@@ -23,8 +26,9 @@ class SileroVAD:
     ) -> np.ndarray | None:
         logger.info("Running VAD speech detection")
 
-        # Silero expects torch tensor
-        audio_tensor = torch.from_numpy(audio_data)
+        with self._lock:
+            # Silero expects torch tensor
+            audio_tensor = torch.from_numpy(audio_data)
 
         speech_timestamps = get_speech_timestamps(
             audio_tensor,
