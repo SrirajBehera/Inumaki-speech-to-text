@@ -1,24 +1,34 @@
 """
-correction_engine.py — live correction.
+correction_engine.py — Phase 3 Reconciliation Suffix Matcher.
 
-_finalized flag prevents stale partials from
-injecting after the final transcription has already run.
-
-final_only mode — partials update the overlay / sentence
-buffer but are NOT injected into the active app. Only the
-final transcription is injected. Toggle via --final-only CLI flag.
+This version implements a 'Stability Window'. 
+Only the last 200 characters are considered 'active' and can be corrected.
+Everything before that is 'committed' and frozen. 
+This prevents runaway backspacing (O(N)) and ensures the UI stays stable.
 """
 
 import logging
+import re
 from threading import Lock
 from typing import Callable
 
-from config import MAX_BACKSPACE_CHARS
-
 logger = logging.getLogger(__name__)
 
+# Max distance back the engine will look to perform a live correction.
+# Prevents erasing the whole document if Whisper changes its mind about the start.
+STABILITY_THRESHOLD_CHARS = 200 
 
-# ── Word-level diff helpers ──────────────────────────────
+def _words(text: str) -> list[str]:
+    # Split by spaces but preserve newlines as distinct tokens
+    return re.findall(r'\S+|\n', text.strip()) if text.strip() else []
+
+def _join_words(words: list[str]) -> str:
+    res = ""
+    for i, w in enumerate(words):
+        if i > 0 and w != "\n" and words[i-1] != "\n":
+            res += " "
+        res += w
+    return res
 
 def _common_prefix_len(a: list[str], b: list[str]) -> int:
     i = 0
@@ -26,175 +36,137 @@ def _common_prefix_len(a: list[str], b: list[str]) -> int:
         i += 1
     return i
 
-
-# ── Sentence buffer ──────────────────────────────────────
-
-class SentenceBuffer:
-    """Mutable word-level buffer tracking current hypothesis."""
-
-    def __init__(self):
-        self._words: list[str] = []
-        self._lock = Lock()
-
-    def reset(self):
-        with self._lock:
-            self._words = []
-
-    def update(self, new_text: str) -> tuple[str, str]:
-        """
-        Diff new_text vs current buffer.
-        Returns (backspace_over, append_text).
-        """
-        new_words = new_text.strip().split()
-
-        with self._lock:
-            old_words = list(self._words)
-
-        prefix_len  = _common_prefix_len(old_words, new_words)
-        stale_words = old_words[prefix_len:]
-        new_tail    = new_words[prefix_len:]
-
-        stale_str  = " ".join(stale_words)
-        append_str = " ".join(new_tail)
-
-        # Include the joining space between prefix and stale suffix
-        backspace_over = (" " + stale_str) if (stale_words and old_words[:prefix_len]) else stale_str
-
-        with self._lock:
-            self._words = new_words
-
-        return backspace_over, append_str
-
-    @property
-    def text(self) -> str:
-        with self._lock:
-            return " ".join(self._words)
-
-    @property
-    def word_count(self) -> int:
-        with self._lock:
-            return len(self._words)
-
-
-# ── Correction engine ────────────────────────────────────
-
 class CorrectionEngine:
-    """
-    Wires the sentence buffer to inject_fn / backspace_fn.
-
-    final_only=True  → on_partial() skips injection (CLI flag mode)
-    overlay          → optional TranscriptOverlay updated on every hypothesis
-    """
-
-    def __init__(
-        self,
-        inject_fn: Callable[[str], None],
-        backspace_fn: Callable[[int], None],
-        final_only: bool = False,
-        overlay=None,
-    ):
-        self._inject    = inject_fn
+    def __init__(self, inject_fn, backspace_fn, final_only=False, overlay=None):
+        self._inject = inject_fn
         self._backspace = backspace_fn
         self._final_only = final_only
-        self._overlay   = overlay
+        self._overlay = overlay
+        self._lock = Lock()
 
-        self._buffer    = SentenceBuffer()
-        self._lock      = Lock()
-        self._injected_chars: int = 0
-
-        # guard flag
-        self._finalized: bool = False
-
-    # ── Lifecycle ────────────────────────────────────────
+        # What is actually typed in the app
+        self._on_screen_partial = ""
+        self._on_screen_len = 0
+        
+        # 2-Pass Consensus state
+        self._prev_hypothesis = ""
+        
+        self._finalized = False
 
     def reset(self):
         with self._lock:
-            self._injected_chars = 0
-            self._finalized      = False
-        self._buffer.reset()
-        if self._overlay:
-            self._overlay.update("")
+            self._on_screen_partial = ""
+            self._on_screen_len = 0
+            self._prev_hypothesis = ""
+            self._finalized = False
+        if self._overlay: self._overlay.update("")
         logger.info("[CorrectionEngine] reset")
 
-    # ── Partial (streaming) ──────────────────────────────
+    def _reconcile_and_inject(self, target_words: list[str]):
+        """Helper to diff on_screen text with target words and inject the difference."""
+        on_screen_words = _words(self._on_screen_partial)
+        prefix_idx = _common_prefix_len(on_screen_words, target_words)
+        
+        stale_words = on_screen_words[prefix_idx:]
+        new_tail_words = target_words[prefix_idx:]
+
+        if not stale_words and not new_tail_words:
+            return # No change
+
+        stale_str = _join_words(stale_words)
+        if stale_words and prefix_idx > 0 and stale_words[0] != "\n" and on_screen_words[prefix_idx-1] != "\n":
+            stale_str = " " + stale_str
+        
+        n_back = len(stale_str)
+        n_back = min(n_back, self._on_screen_len, STABILITY_THRESHOLD_CHARS)
+
+        if n_back > 0:
+            self._backspace(n_back)
+            self._on_screen_len -= n_back
+
+        if new_tail_words:
+            inject_str = _join_words(new_tail_words)
+            if self._on_screen_len > 0 and inject_str and inject_str[0] != "\n" and on_screen_words and on_screen_words[prefix_idx-1] != "\n":
+                inject_str = " " + inject_str
+            
+            self._inject(inject_str)
+            self._on_screen_len += len(inject_str)
+
+        self._on_screen_partial = _join_words(target_words)
 
     def on_partial(self, partial_text: str):
-        """
-        Called by StreamingEngine with each new hypothesis.
-        no-op if already finalized.
-        """
-        if not partial_text:
-            return
-
-        # guard
+        if not partial_text: return
+        
         with self._lock:
-            if self._finalized:
-                logger.info("[CorrectionEngine] partial ignored — finalized")
-                return
+            if self._finalized: return
 
-        # Always update overlay regardless of final_only
         if self._overlay:
             self._overlay.update(f"🎙 {partial_text}")
-
+        
         if self._final_only:
-            # In final-only mode, still track the buffer for context
-            # but don't touch the active app
-            self._buffer.update(partial_text)
-            logger.info(f"[CorrectionEngine] partial (no-inject): '{partial_text}'")
+            with self._lock: 
+                self._on_screen_partial = partial_text
+                self._prev_hypothesis = partial_text
             return
 
-        logger.info(f"[CorrectionEngine] partial → '{partial_text}'")
-        self._apply_diff(partial_text)
+        # PHASE 11: Semantic Editing
+        text_clean = re.sub(r'[^\w\s]', '', partial_text.lower().strip())
+        if text_clean.endswith("scratch that") or text_clean.endswith("undo that"):
+            logger.info(f"[SemanticEditing] Executing undo command on: {partial_text}")
+            with self._lock:
+                if self._on_screen_len > 0:
+                    self._backspace(self._on_screen_len)
+                    self._on_screen_len = 0
+                self._on_screen_partial = ""
+                self._prev_hypothesis = ""
+            
+            if hasattr(self, 'on_clear_audio') and self.on_clear_audio:
+                self.on_clear_audio()
+                
+            if self._overlay:
+                self._overlay.update("↩️ Undone")
+            return
 
-    # ── Final ────────────────────────────────────────────
+        with self._lock:
+            new_hyp_words = _words(partial_text)
+            prev_hyp_words = _words(self._prev_hypothesis)
+            
+            # PHASE 5: 2-Pass Consensus (Token Stability)
+            # Only inject words that match the previous pass exactly
+            stable_len = _common_prefix_len(prev_hyp_words, new_hyp_words)
+            stable_words = new_hyp_words[:stable_len]
+            
+            self._reconcile_and_inject(stable_words)
+            self._prev_hypothesis = partial_text
+
+    def flush(self):
+        """PHASE 4: Smart Endpointing. Flushes the unstable tail when speech pauses."""
+        with self._lock:
+            if self._finalized or not self._prev_hypothesis: return
+            if self._final_only: return
+            
+            target_words = _words(self._prev_hypothesis)
+            self._reconcile_and_inject(target_words)
+            logger.info("[CorrectionEngine] flushed unstable tail")
+
+    def commit_window(self):
+        """Freeze the current text. Called by StreamingEngine when rolling."""
+        with self._lock:
+            logger.info(f"[CorrectionEngine] committing {self._on_screen_len} chars")
+            self._on_screen_len = 0
+            self._on_screen_partial = ""
+            self._prev_hypothesis = ""
 
     def on_final(self, final_text: str):
-        """Called when the high-quality final model finishes."""
-        if not final_text:
-            return
+        if not final_text: return
+        with self._lock: self._finalized = True
 
-        logger.info(f"[CorrectionEngine] final → '{final_text}'")
+        if self._overlay: self._overlay.update(f"✅ {final_text}")
 
-        # mark as finalized so no more partials inject
         with self._lock:
-            self._finalized = True
-
-        # Update overlay with final text
-        if self._overlay:
-            self._overlay.update(f"✅ {final_text}")
-
-        if self._final_only:
-            # In final-only mode: erase ALL partial text we tracked
-            # (none was injected, so just inject the full final text)
-            self._buffer.reset()
-            with self._lock:
-                self._injected_chars = 0
+            if self._on_screen_len > 0:
+                self._backspace(self._on_screen_len)
+                self._on_screen_len = 0
+            
             self._inject(final_text + " ")
-            return
-
-        self._apply_diff(final_text, trailing_space=True)
-
-    # ── Internal ─────────────────────────────────────────
-
-    def _apply_diff(self, new_text: str, trailing_space: bool = False):
-        backspace_over, append_text = self._buffer.update(new_text)
-
-        with self._lock:
-            n_back = min(len(backspace_over), MAX_BACKSPACE_CHARS)
-
-            if n_back > 0:
-                logger.info(f"[CorrectionEngine] backspace ×{n_back}")
-                self._backspace(n_back)
-                self._injected_chars = max(0, self._injected_chars - n_back)
-
-            if append_text:
-                inject_str = (
-                    append_text if self._injected_chars == 0
-                    else " " + append_text
-                )
-                self._inject(inject_str)
-                self._injected_chars += len(inject_str)
-
-            if trailing_space:
-                self._inject(" ")
-                self._injected_chars += 1
+        logger.info("[CorrectionEngine] final done")

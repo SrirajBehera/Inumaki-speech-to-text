@@ -53,34 +53,36 @@ class Transcriber:
 
         logger.info(f"[Streaming] transcribing: {audio_path}")
 
-        segments, _ = self.streaming_model.transcribe(
-            audio_path,
-            beam_size=1,
-            best_of=1,
-            language="en",
-            condition_on_previous_text=False,
-            vad_filter=False,
-            temperature=0.0,
-            compression_ratio_threshold=2.4,
-            log_prob_threshold=-1.0,
-            no_speech_threshold=0.5,
-            initial_prompt=initial_prompt or None,
-        )
+        def _run(prompt):
+            segments, _ = self.streaming_model.transcribe(
+                audio_path,
+                beam_size=1,
+                best_of=1,
+                language="en",
+                condition_on_previous_text=False,
+                vad_filter=False,
+                temperature=0.0,
+                compression_ratio_threshold=2.4,
+                log_prob_threshold=-1.0,
+                no_speech_threshold=0.5,
+                initial_prompt=prompt or None,
+            )
+            return list(segments)
 
-        # Materialise generator — required to access avg_log_prob
-        segs = list(segments)
+        try:
+            segs = _run(initial_prompt)
+        except ValueError as e:
+            if "MatMul" in str(e) and initial_prompt:
+                logger.warning("[Streaming] MatMul error with prompt, retrying without...")
+                segs = _run("")
+            else:
+                raise
 
         text = " ".join(s.text.strip() for s in segs).strip()
-
-        avg_lp = (
-            sum(s.avg_log_prob for s in segs) / len(segs)
-            if segs else -999.0
-        )
+        avg_lp = sum(s.avg_logprob for s in segs) / len(segs) if segs else -999.0
 
         result = TranscriptionResult(text=text, avg_log_prob=avg_lp)
-        logger.info(
-            f"[Streaming] '{text}' (avg_log_prob={avg_lp:.3f})"
-        )
+        logger.info(f"[Streaming] '{text}' (avg_log_prob={avg_lp:.3f})")
         return result
 
     # ── Final (accurate, beam=5) ────────────────────────
@@ -93,25 +95,28 @@ class Transcriber:
 
         logger.info(f"[Final] transcribing: {audio_path}")
 
-        segments, _ = self.final_model.transcribe(
-            audio_path,
-            beam_size=5,
-            language="en",
-            condition_on_previous_text=False,
-            initial_prompt=initial_prompt or None,
-        )
+        def _run(prompt):
+            segments, _ = self.final_model.transcribe(
+                audio_path,
+                beam_size=5,
+                language="en",
+                condition_on_previous_text=False,
+                initial_prompt=prompt or None,
+            )
+            return list(segments)
 
-        segs = list(segments)
+        try:
+            segs = _run(initial_prompt)
+        except ValueError as e:
+            if "MatMul" in str(e) and initial_prompt:
+                logger.warning("[Final] MatMul error with prompt, retrying without...")
+                segs = _run("")
+            else:
+                raise
 
         text = " ".join(s.text.strip() for s in segs).strip()
-
-        avg_lp = (
-            sum(s.avg_log_prob for s in segs) / len(segs)
-            if segs else -999.0
-        )
+        avg_lp = sum(s.avg_logprob for s in segs) / len(segs) if segs else -999.0
 
         result = TranscriptionResult(text=text, avg_log_prob=avg_lp)
-        logger.info(
-            f"[Final] '{text}' (avg_log_prob={avg_lp:.3f})"
-        )
+        logger.info(f"[Final] '{text}' (avg_log_prob={avg_lp:.3f})")
         return result

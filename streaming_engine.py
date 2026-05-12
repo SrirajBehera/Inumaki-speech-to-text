@@ -24,6 +24,7 @@ from config import (
     STREAM_LOG_PROB_THRESHOLD,
 )
 from vad import SileroVAD
+import formatting
 
 logger = logging.getLogger(__name__)
 
@@ -51,8 +52,12 @@ class StreamingEngine:
         self._vad         = vad
         self._get_context = get_context_fn or (lambda: "")
 
-        self._active = False
-        self._thread = None
+        self._active      = False
+        self._thread      = None
+        self._was_rolling = False
+        
+        # Phase 11: Hook up semantic editing callback
+        self._correction.on_clear_audio = self._recorder.clear
 
     def start(self):
         self._active = True
@@ -87,18 +92,42 @@ class StreamingEngine:
             return
 
         window_samples = int(RATE * STREAM_WINDOW_SECONDS)
-        audio_np = audio_np[-window_samples:]
+        full_samples   = audio_np.size
+
+        # Detect if window rolled (audio longer than the window cap)
+        window_rolled = full_samples > window_samples
+        audio_np      = audio_np[-window_samples:]
 
         if len(audio_np) / RATE < MIN_STREAM_AUDIO_SECONDS:
             return
 
-        logger.info(f"[StreamingEngine] window {len(audio_np)/RATE:.2f}s")
+        # If the window rolls (30s max), we force an endpoint to prevent truncation bugs.
+        if window_rolled:
+            logger.info("[StreamingEngine] Window rolled. Forcing endpoint.")
+            self._correction.flush()
+            self._correction.commit_window()
+            self._recorder.clear()
+            return
+
+        logger.info(
+            f"[StreamingEngine] window {len(audio_np)/RATE:.2f}s"
+        )
 
         processed = process_audio(audio_np, RATE)
-        speech    = self._vad.filter_speech(processed, RATE)
+        speech, trailing_silence_ms = self._vad.filter_speech(processed, RATE)
+
+        # PHASE 4: Smart Endpointing
+        # If there is a pause in speech (>600ms) or no speech at all,
+        # we consider the phrase finished. Flush, commit, and clear buffer.
+        if speech is None or trailing_silence_ms > 600:
+            if self._correction._prev_hypothesis:  # only endpoint if we actually typed something
+                logger.info(f"[StreamingEngine] Smart Endpoint (silence: {trailing_silence_ms:.0f}ms)")
+                self._correction.flush()
+                self._correction.commit_window()
+                self._recorder.clear()
+                return # Must return so we don't transcribe the wiped audio!
 
         if speech is None:
-            logger.info("[StreamingEngine] no speech")
             return
 
         tmp = _write_temp_wav(speech, RATE)
@@ -125,8 +154,10 @@ class StreamingEngine:
         if not result.text:
             return
 
-        logger.info(f"[StreamingEngine] hypothesis: '{result.text}'")
-        self._correction.on_partial(result.text)
+        formatted_text = formatting.apply_formatting(result.text)
+
+        logger.info(f"[StreamingEngine] hypothesis: '{formatted_text}'")
+        self._correction.on_partial(formatted_text)
 
 
 # ── Helpers ──────────────────────────────────────────────

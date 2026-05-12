@@ -100,6 +100,11 @@ class AudioRecorder:
         with self._lock:
             return len(self._frames)
 
+    def clear(self):
+        """Clear the audio buffer. Used for Smart Endpointing."""
+        with self._lock:
+            self._frames = []
+
     @property
     def duration(self) -> float:
         """Approximate duration of buffered audio in seconds."""

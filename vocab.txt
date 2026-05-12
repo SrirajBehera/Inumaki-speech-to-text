@@ -1,0 +1,11 @@
+Finmo
+ArangoDB
+NestJS
+Veem
+Wispr Flow
+Superwhisper
+macOS
+iOS
+API
+JSON
+YAML

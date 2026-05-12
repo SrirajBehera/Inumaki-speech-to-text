@@ -61,8 +61,24 @@ class WisprClone(rumps.App):
     def __init__(self, final_only: bool = False):
         super().__init__("🎙️", quit_button=None)
 
-        mode_label = "final-only" if final_only else "streaming"
-        self.menu = [f"Mode: {mode_label}", "Status: Ready", None, "Quit"]
+        self.toggle_menu = rumps.MenuItem("Start Recording", callback=self.toggle_recording_ui)
+        self.status_menu = rumps.MenuItem("Status: Ready")
+        self.duration_menu = rumps.MenuItem("Duration: 00:00")
+        self.quit_menu = rumps.MenuItem("Quit Wispr", callback=self.quit_app)
+        
+        self.menu = [
+            self.toggle_menu,
+            "-",
+            self.status_menu,
+            self.duration_menu,
+            "-",
+            self.quit_menu
+        ]
+
+        import time
+        self._time = time
+        self.recording_start_time = None
+        self.timer = rumps.Timer(self._update_timer, 1)
 
         self._final_only = final_only
 
@@ -103,7 +119,24 @@ class WisprClone(rumps.App):
         self._recording = False
         self._hotkeys.start()
 
-        logger.info(f"Wispr Clone ready [mode={mode_label}]")
+        logger.info(f"Wispr Clone ready [mode={'final-only' if final_only else 'streaming'}]")
+
+    # ── UI Callbacks ───────────────────────────────────────
+
+    def toggle_recording_ui(self, _):
+        if self._recording:
+            self.stop_recording_and_transcribe()
+        else:
+            self.start_recording()
+
+    def quit_app(self, _):
+        rumps.quit_application()
+
+    def _update_timer(self, _):
+        if self._recording and self.recording_start_time:
+            elapsed = int(self._time.time() - self.recording_start_time)
+            mins, secs = divmod(elapsed, 60)
+            self.duration_menu.title = f"Duration: {mins:02d}:{secs:02d}"
 
     # ── Recording: start ─────────────────────────────────
 
@@ -114,6 +147,12 @@ class WisprClone(rumps.App):
         logger.info("=== START RECORDING ===")
         self._recording = True
         self.title = "🔴"
+        
+        self.toggle_menu.title = "Stop Recording"
+        self.status_menu.title = "Status: 🔴 Recording..."
+        self.duration_menu.title = "Duration: 00:00"
+        self.recording_start_time = self._time.time()
+        self.timer.start()
 
         self._correction.reset()
         self._recorder.start()
@@ -129,6 +168,10 @@ class WisprClone(rumps.App):
         logger.info("=== STOP RECORDING ===")
         self._recording = False
         self.title = "⏳"
+        
+        self.timer.stop()
+        self.toggle_menu.title = "Start Recording"
+        self.status_menu.title = "Status: ⏳ Transcribing..."
 
         self._streaming.stop()
 
@@ -141,6 +184,7 @@ class WisprClone(rumps.App):
         if duration < MIN_RECORDING_SECONDS:
             logger.info("Too short — ignoring")
             self.title = "🎙️"
+            self.status_menu.title = "Status: Ready"
             self._overlay.hide()
             return
 
@@ -159,7 +203,7 @@ class WisprClone(rumps.App):
             logger.info("[Final] pipeline starting")
 
             processed = process_audio(audio_np, RATE)
-            speech    = self._vad.filter_speech(processed, RATE)
+            speech, _ = self._vad.filter_speech(processed, RATE)
 
             if speech is None:
                 logger.info("[Final] no speech detected")
@@ -186,6 +230,10 @@ class WisprClone(rumps.App):
 
             final_text = result.text
 
+            if final_text:
+                import formatting
+                final_text = formatting.apply_formatting(final_text)
+
             # Improvement 5: punctuation restoration
             if PUNCTUATION_ENABLED and final_text:
                 final_text = restore_punctuation(final_text)
@@ -203,21 +251,14 @@ class WisprClone(rumps.App):
 
         finally:
             self.title = "🎙️"
+            self.status_menu.title = "Status: Ready"
             # Keep overlay visible briefly so user can read final text
             threading.Timer(2.0, self._overlay.hide).start()
             if tmp_path and os.path.exists(tmp_path):
                 os.unlink(tmp_path)
             logger.info("[Final] cleanup complete")
 
-    # ── Menu ─────────────────────────────────────────────
-
-    @rumps.clicked("Quit")
-    def quit_app(self, _):
-        logger.info("Quitting")
-        rumps.quit_application()
-
-
-# ── Entry point ──────────────────────────────────────────
+    # ── Entry point ──────────────────────────────────────────
 
 if __name__ == "__main__":
     args = _parse_args()

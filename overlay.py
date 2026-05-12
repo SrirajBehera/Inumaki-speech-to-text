@@ -23,7 +23,7 @@ from AppKit import (
     NSFont,
     NSScreen,
     NSBackingStoreBuffered,
-    NSFloatingWindowLevel,
+    NSStatusWindowLevel,
     NSTextAlignmentCenter,
     NSVisualEffectView,
     NSVisualEffectBlendingModeBehindWindow,
@@ -46,6 +46,7 @@ _STYLE_BORDERLESS     = 0         # NSWindowStyleMaskBorderless
 _MATERIAL_HUD         = 15        # NSVisualEffectMaterialHUDWindow
 _COLLECTION_ALL_SPACES = 1 << 0   # NSWindowCollectionBehaviorCanJoinAllSpaces
 _COLLECTION_STATIONARY = 1 << 4   # NSWindowCollectionBehaviorStationary
+_COLLECTION_FULLSCREEN_AUXILIARY = 1 << 8 # NSWindowCollectionBehaviorFullScreenAuxiliary
 
 
 class TranscriptOverlay(NSObject):
@@ -75,16 +76,17 @@ class TranscriptOverlay(NSObject):
         frame = ((x, y), (OVERLAY_WIDTH, OVERLAY_HEIGHT))
 
         # Panel
+        # NSWindowStyleMaskNonactivatingPanel = 128
         self._panel = NSPanel.alloc().initWithContentRect_styleMask_backing_defer_(
-            frame, _STYLE_BORDERLESS, NSBackingStoreBuffered, False
+            frame, _STYLE_BORDERLESS | 128, NSBackingStoreBuffered, False
         )
-        self._panel.setLevel_(NSFloatingWindowLevel)
+        self._panel.setLevel_(1000) # NSScreenSaverWindowLevel
         self._panel.setOpaque_(False)
         self._panel.setBackgroundColor_(NSColor.clearColor())
         self._panel.setHasShadow_(True)
         self._panel.setIgnoresMouseEvents_(True)
         self._panel.setCollectionBehavior_(
-            _COLLECTION_ALL_SPACES | _COLLECTION_STATIONARY
+            _COLLECTION_ALL_SPACES | _COLLECTION_STATIONARY | _COLLECTION_FULLSCREEN_AUXILIARY
         )
         self._panel.setAlphaValue_(OVERLAY_ALPHA)
 

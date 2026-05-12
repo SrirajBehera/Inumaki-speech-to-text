@@ -46,8 +46,21 @@ class ContextMemory:
 
     def get_prompt(self, n: int = INITIAL_PROMPT_WORDS) -> str:
         """Return the last n words as a string for Whisper initial_prompt."""
+        
+        # Load custom domain vocabulary (Phase 12)
+        vocab_str = ""
+        try:
+            if os.path.exists("vocab.txt"):
+                with open("vocab.txt", "r") as f:
+                    vocab_words = [line.strip() for line in f if line.strip()]
+                    vocab_str = ", ".join(vocab_words) + ". "
+        except Exception as e:
+            logger.warning(f"[ContextMemory] vocab load failed: {e}")
+
         tail = self._words[-n:] if self._words else []
-        return " ".join(tail)
+        context_str = " ".join(tail)
+        
+        return (vocab_str + context_str).strip()
 
     def clear(self):
         self._words = []

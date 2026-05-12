@@ -42,7 +42,7 @@ class SileroVAD:
 
         if not speech_timestamps:
             logger.info("No speech detected")
-            return None
+            return None, 0.0
 
         logger.info(
             f"Detected {len(speech_timestamps)} speech segments"
@@ -63,4 +63,9 @@ class SileroVAD:
             f"{len(combined_audio) / sample_rate:.2f}s"
         )
 
-        return combined_audio.astype(np.float32)
+        # Calculate trailing silence
+        last_end_sample = speech_timestamps[-1]["end"]
+        trailing_samples = len(audio_data) - last_end_sample
+        trailing_silence_ms = (trailing_samples / sample_rate) * 1000.0
+
+        return combined_audio.astype(np.float32), trailing_silence_ms

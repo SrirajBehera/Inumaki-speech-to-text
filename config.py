@@ -6,22 +6,22 @@ import os
 import pyaudio
 
 # ── Audio ────────────────────────────────────────────────
-CHUNK            = 1024
+CHUNK            = 512
 FORMAT           = pyaudio.paInt16
 CHANNELS         = 1
 RATE             = 16000
 MIN_RECORDING_SECONDS = 0.8
 
 # ── Streaming engine ─────────────────────────────────────
-STREAM_POLL_INTERVAL      = 1.2   # seconds between streaming passes
-MIN_STREAM_AUDIO_SECONDS  = 1.0
-STREAM_WINDOW_SECONDS     = 4
+STREAM_POLL_INTERVAL      = 0.4   # seconds between streaming passes
+MIN_STREAM_AUDIO_SECONDS  = 0.5
+STREAM_WINDOW_SECONDS     = 30   # grow up to 30s before rolling; keeps full sentence context
 
 # ── Confidence gating ────────────────────
 # Streaming: reject hypotheses with avg_log_prob below this
-STREAM_LOG_PROB_THRESHOLD = -0.6
+STREAM_LOG_PROB_THRESHOLD = -1.0
 # Final pass: slightly more lenient
-FINAL_LOG_PROB_THRESHOLD  = -0.8
+FINAL_LOG_PROB_THRESHOLD  = -1.2
 
 # ── initial_prompt ────────────────────────
 INITIAL_PROMPT_WORDS = 20   # last N words fed as Whisper context

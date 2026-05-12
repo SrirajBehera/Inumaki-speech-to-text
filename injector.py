@@ -1,16 +1,11 @@
 """
-injector.py — Text injection + cursor control for macOS.
-
-backspace(n) now uses an AppleScript repeat-loop
-instead of n separate key-code lines — dramatically faster for
-large deletions (50+ chars).
+injector.py — Text injection + high-speed cursor control for macOS.
 """
 
 import logging
 import subprocess
 import threading
 import time
-
 import pyperclip
 
 logger = logging.getLogger(__name__)
@@ -25,116 +20,63 @@ _TERMINAL_BUNDLES = {
     "com.jetbrains.intellij",
 }
 
-
-# ── App detection ────────────────────────────────────────
-
 def get_active_app_bundle() -> str | None:
     try:
         r = subprocess.run(
-            ["osascript", "-e", """
-            tell application "System Events"
-                get bundle identifier of first process whose frontmost is true
-            end tell
-            """],
-            capture_output=True, text=True,
+            ["osascript", "-e", 'tell application "System Events" to get bundle identifier of first process whose frontmost is true'],
+            capture_output=True, text=True, timeout=1.0
         )
-        bundle = r.stdout.strip()
-        logger.info(f"Active app: {bundle}")
-        return bundle
-    except Exception as e:
-        logger.exception(e)
+        return r.stdout.strip()
+    except:
         return None
-
 
 def is_terminal_app(bundle_id: str) -> bool:
     return bundle_id in _TERMINAL_BUNDLES
 
-
-# ── Clipboard paste ──────────────────────────────────────
-
 def inject_via_clipboard(text: str) -> bool:
-    logger.info("Clipboard injection")
     try:
         old = pyperclip.paste()
         pyperclip.copy(text)
-        time.sleep(0.05)
-        subprocess.run(["osascript", "-e", """
-            tell application "System Events"
-                keystroke "v" using command down
-            end tell
-        """])
-
+        time.sleep(0.01)
+        subprocess.run(["osascript", "-e", 'tell application "System Events" to keystroke "v" using command down'])
+        
         def _restore():
             time.sleep(1)
-            pyperclip.copy(old)
-
+            try: pyperclip.copy(old)
+            except: pass
         threading.Thread(target=_restore, daemon=True).start()
         return True
-    except Exception as e:
-        logger.exception(e)
+    except:
         return False
-
-
-# ── Direct keystroke ─────────────────────────────────────
 
 def inject_via_typing(text: str) -> bool:
-    logger.info("Typing injection")
     try:
         safe = text.replace("\\", "\\\\").replace('"', '\\"')
-        subprocess.run(["osascript", "-e", f"""
-            tell application "System Events"
-                keystroke "{safe}"
-            end tell
-        """])
+        subprocess.run(["osascript", "-e", f'tell application "System Events" to keystroke "{safe}"'])
         return True
-    except Exception as e:
-        logger.exception(e)
+    except:
         return False
-
-
-# ── Backspace ────────────────────────────
 
 def backspace(n: int):
     """
-    Send n ⌫ keystrokes using an AppleScript repeat loop.
-
-    One subprocess call regardless of n → O(1) latency, not O(n).
-    Batched into chunks of BACKSPACE_BATCH_SIZE to keep the
-    AppleScript string short even for very large n.
+    High-speed backspace using list-based key codes in AppleScript.
+    Nearly instantaneous for n < 200.
     """
-    from config import BACKSPACE_BATCH_SIZE
-
-    if n <= 0:
-        return
-
+    if n <= 0: return
     logger.info(f"Backspace ×{n}")
-
+    
+    # AppleScript lists have limits, so we chunk into 100s
     remaining = n
     while remaining > 0:
-        batch = min(remaining, BACKSPACE_BATCH_SIZE)
-        script = (
-            f'tell application "System Events"\n'
-            f'    repeat {batch} times\n'
-            f'        key code 51\n'
-            f'    end repeat\n'
-            f'end tell'
-        )
-        try:
-            subprocess.run(["osascript", "-e", script])
-        except Exception as e:
-            logger.exception(e)
-            break
-        remaining -= batch
-
-
-# ── Smart inject ─────────────────────────────────────────
+        chunk = min(remaining, 100)
+        codes = ",".join(["51"] * chunk)
+        script = f'tell application "System Events" to key code {{{codes}}}'
+        subprocess.run(["osascript", "-e", script])
+        remaining -= chunk
 
 def inject_text(text: str):
     bundle = get_active_app_bundle()
     if bundle and is_terminal_app(bundle):
-        success = inject_via_typing(text)
+        inject_via_typing(text)
     else:
-        success = inject_via_clipboard(text)
-
-    if not success:
-        logger.error("All injection strategies failed")
+        inject_via_clipboard(text)
