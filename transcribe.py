@@ -2,70 +2,99 @@ import logging
 
 from faster_whisper import WhisperModel
 
-logger = logging.getLogger(__name__)
-
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s"
+)
 
 class Transcriber:
 
-    def __init__(
-        self,
-        model_size: str = "small.en"
-    ):
+    def __init__(self, model_size="small.en"):
 
-        logger.info(
-            f"Loading Whisper model: {model_size}"
+        logging.info(
+            f"Loading streaming Whisper model: {model_size}"
         )
 
-        self.model = WhisperModel(
+        # ----------------------------------------
+        # FAST STREAMING MODEL (Metal)
+        # ----------------------------------------
+        self.streaming_model = WhisperModel(
             model_size,
-
-            # Apple Silicon
             device="auto",
-
-            # Faster inference
             compute_type="int8"
         )
 
-        logger.info("Whisper model loaded")
-
-    def transcribe(
-        self,
-        audio_path: str
-    ) -> str:
-
-        logger.info(
-            f"Transcribing audio: {audio_path}"
+        logging.info(
+            "Streaming Whisper model loaded"
         )
 
-        segments, info = self.model.transcribe(
+        # ----------------------------------------
+        # STABLE FINAL MODEL (CPU)
+        # ----------------------------------------
+        logging.info(
+            "Loading final Whisper model (CPU)"
+        )
+
+        self.final_model = WhisperModel(
+            model_size,
+            device="cpu",
+            compute_type="int8"
+        )
+
+        logging.info(
+            "Final Whisper CPU model loaded"
+        )
+
+    # ----------------------------------------
+    # STREAMING TRANSCRIPTION
+    # ----------------------------------------
+    def transcribe_streaming(self, audio_path):
+
+        logging.info(
+            f"Streaming transcribing: {audio_path}"
+        )
+
+        segments, _ = self.streaming_model.transcribe(
             audio_path,
-
-            # English optimized
-            language="en",
-
-            # Better latency
             beam_size=1,
-
-            # Prevent weird context carryover
-            condition_on_previous_text=False,
-
-            # Built-in VAD
-            vad_filter=False
+            language="en",
+            condition_on_previous_text=False
         )
 
-        text_segments = []
-
-        for segment in segments:
-
-            cleaned = segment.text.strip()
-
-            if cleaned:
-                text_segments.append(cleaned)
-
-        final_text = " ".join(text_segments)
-
-        logger.info(
-            f"Final transcription: {final_text}"
+        text = " ".join(
+            seg.text.strip()
+            for seg in segments
         )
 
-        return final_text.strip()
+        logging.info(
+            f"Streaming transcription: {text}"
+        )
+
+        return text.strip()
+
+    # ----------------------------------------
+    # FINAL TRANSCRIPTION
+    # ----------------------------------------
+    def transcribe_final(self, audio_path):
+
+        logging.info(
+            f"Final transcribing: {audio_path}"
+        )
+
+        segments, _ = self.final_model.transcribe(
+            audio_path,
+            beam_size=5,
+            language="en",
+            condition_on_previous_text=False
+        )
+
+        text = " ".join(
+            seg.text.strip()
+            for seg in segments
+        )
+
+        logging.info(
+            f"Final transcription: {text}"
+        )
+
+        return text.strip()
