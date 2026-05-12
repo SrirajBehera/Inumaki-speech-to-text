@@ -1,0 +1,15 @@
+numpy
+scipy
+noisereduce
+soundfile
+pyaudio
+requests
+rumps
+pyobjc-framework-Quartz
+pyobjc-framework-ApplicationServices
+pynput
+torch
+torchaudio
+silero-vad
+faster-whisper
+pyperclip
