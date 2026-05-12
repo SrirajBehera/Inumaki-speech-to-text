@@ -1,100 +1,117 @@
+"""
+transcribe.py — Whisper transcription with confidence scores.
+
+avg_log_prob returned so callers can gate on confidence.
+initial_prompt parameter for Whisper context continuity.
+
+Both methods return TranscriptionResult(text, avg_log_prob).
+"""
+
 import logging
+from dataclasses import dataclass
 
 from faster_whisper import WhisperModel
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s [%(levelname)s] %(message)s"
-)
+from config import WHISPER_MODEL_SIZE
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class TranscriptionResult:
+    text: str
+    avg_log_prob: float   # 0.0 = perfect, -inf = no confidence
+
+    @property
+    def is_confident(self) -> bool:
+        """True if the model was reasonably sure about the output."""
+        return self.avg_log_prob > -0.6   # STREAM_LOG_PROB_THRESHOLD
+
 
 class Transcriber:
 
-    def __init__(self, model_size="small.en"):
-
-        logging.info(
-            f"Loading streaming Whisper model: {model_size}"
-        )
-
-        # ----------------------------------------
-        # FAST STREAMING MODEL (Metal)
-        # ----------------------------------------
+    def __init__(self, model_size: str = WHISPER_MODEL_SIZE):
+        logger.info(f"Loading streaming model: {model_size}")
         self.streaming_model = WhisperModel(
-            model_size,
-            device="auto",
-            compute_type="int8"
+            model_size, device="auto", compute_type="int8"
         )
+        logger.info("Streaming model loaded")
 
-        logging.info(
-            "Streaming Whisper model loaded"
-        )
-
-        # ----------------------------------------
-        # STABLE FINAL MODEL (CPU)
-        # ----------------------------------------
-        logging.info(
-            "Loading final Whisper model (CPU)"
-        )
-
+        logger.info("Loading final model (CPU)")
         self.final_model = WhisperModel(
-            model_size,
-            device="cpu",
-            compute_type="int8"
+            model_size, device="cpu", compute_type="int8"
         )
+        logger.info("Final model loaded")
 
-        logging.info(
-            "Final Whisper CPU model loaded"
-        )
+    # ── Streaming (fast, beam=1) ────────────────────────
 
-    # ----------------------------------------
-    # STREAMING TRANSCRIPTION
-    # ----------------------------------------
-    def transcribe_streaming(self, audio_path):
+    def transcribe_streaming(
+        self,
+        audio_path: str,
+        initial_prompt: str = "",
+    ) -> TranscriptionResult:
 
-        logging.info(
-            f"Streaming transcribing: {audio_path}"
-        )
+        logger.info(f"[Streaming] transcribing: {audio_path}")
 
         segments, _ = self.streaming_model.transcribe(
             audio_path,
             beam_size=1,
+            best_of=1,
             language="en",
-            condition_on_previous_text=False
+            condition_on_previous_text=False,
+            vad_filter=False,
+            temperature=0.0,
+            compression_ratio_threshold=2.4,
+            log_prob_threshold=-1.0,
+            no_speech_threshold=0.5,
+            initial_prompt=initial_prompt or None,
         )
 
-        text = " ".join(
-            seg.text.strip()
-            for seg in segments
+        # Materialise generator — required to access avg_log_prob
+        segs = list(segments)
+
+        text = " ".join(s.text.strip() for s in segs).strip()
+
+        avg_lp = (
+            sum(s.avg_log_prob for s in segs) / len(segs)
+            if segs else -999.0
         )
 
-        logging.info(
-            f"Streaming transcription: {text}"
+        result = TranscriptionResult(text=text, avg_log_prob=avg_lp)
+        logger.info(
+            f"[Streaming] '{text}' (avg_log_prob={avg_lp:.3f})"
         )
+        return result
 
-        return text.strip()
+    # ── Final (accurate, beam=5) ────────────────────────
 
-    # ----------------------------------------
-    # FINAL TRANSCRIPTION
-    # ----------------------------------------
-    def transcribe_final(self, audio_path):
+    def transcribe_final(
+        self,
+        audio_path: str,
+        initial_prompt: str = "",
+    ) -> TranscriptionResult:
 
-        logging.info(
-            f"Final transcribing: {audio_path}"
-        )
+        logger.info(f"[Final] transcribing: {audio_path}")
 
         segments, _ = self.final_model.transcribe(
             audio_path,
             beam_size=5,
             language="en",
-            condition_on_previous_text=False
+            condition_on_previous_text=False,
+            initial_prompt=initial_prompt or None,
         )
 
-        text = " ".join(
-            seg.text.strip()
-            for seg in segments
+        segs = list(segments)
+
+        text = " ".join(s.text.strip() for s in segs).strip()
+
+        avg_lp = (
+            sum(s.avg_log_prob for s in segs) / len(segs)
+            if segs else -999.0
         )
 
-        logging.info(
-            f"Final transcription: {text}"
+        result = TranscriptionResult(text=text, avg_log_prob=avg_lp)
+        logger.info(
+            f"[Final] '{text}' (avg_log_prob={avg_lp:.3f})"
         )
-
-        return text.strip()
+        return result

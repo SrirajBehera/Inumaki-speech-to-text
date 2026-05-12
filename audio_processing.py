@@ -1,6 +1,6 @@
-import numpy as np
-import noisereduce as nr
 import logging
+
+import numpy as np
 
 
 logger = logging.getLogger(__name__)
@@ -73,6 +73,7 @@ def reduce_noise(
         return audio_data.astype(np.float32)
 
     try:
+        import noisereduce as nr  # lazy — avoids loky worker boot at startup
 
         noise_sample_duration = 0.5
 

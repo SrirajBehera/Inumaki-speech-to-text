@@ -9,15 +9,11 @@ from silero_vad import (
 
 logger = logging.getLogger(__name__)
 
-
 class SileroVAD:
-
+    
     def __init__(self):
-
         logger.info("Loading Silero VAD model")
-
         self.model = load_silero_vad()
-
         logger.info("Silero VAD loaded")
 
     def filter_speech(
@@ -25,7 +21,6 @@ class SileroVAD:
         audio_data: np.ndarray,
         sample_rate: int = 16000
     ) -> np.ndarray | None:
-
         logger.info("Running VAD speech detection")
 
         # Silero expects torch tensor
@@ -35,24 +30,18 @@ class SileroVAD:
             audio_tensor,
             self.model,
             sampling_rate=sample_rate,
-
             # Detection tuning
             threshold=0.5,
-
             # Minimum speech chunk
             min_speech_duration_ms=250,
-
             # Minimum silence between speech chunks
             min_silence_duration_ms=200,
-
             # Padding around speech
             speech_pad_ms=100,
         )
 
         if not speech_timestamps:
-
             logger.info("No speech detected")
-
             return None
 
         logger.info(
@@ -62,12 +51,9 @@ class SileroVAD:
         speech_chunks = []
 
         for segment in speech_timestamps:
-
             start = segment["start"]
             end = segment["end"]
-
             chunk = audio_data[start:end]
-
             speech_chunks.append(chunk)
 
         combined_audio = np.concatenate(speech_chunks)

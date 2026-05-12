@@ -1,15 +1,26 @@
+# ── Audio ─────────────────────────────────────────────────
 numpy
-scipy
-noisereduce
-soundfile
 pyaudio
-requests
-rumps
-pyobjc-framework-Quartz
-pyobjc-framework-ApplicationServices
-pynput
+soundfile
+scipy
+
+# ── Speech / ML ───────────────────────────────────────────
 torch
 torchaudio
 silero-vad
 faster-whisper
+noisereduce
+
+# ── macOS UI / injection ──────────────────────────────────
+rumps
+pyobjc-core
+pyobjc-framework-Cocoa
+pyobjc-framework-Quartz
+pyobjc-framework-ApplicationServices
+
+# ── Input / clipboard ─────────────────────────────────────
+pynput
 pyperclip
+
+# ── Misc ──────────────────────────────────────────────────
+requests

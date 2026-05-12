@@ -1,3 +1,11 @@
+"""
+injector.py — Text injection + cursor control for macOS.
+
+backspace(n) now uses an AppleScript repeat-loop
+instead of n separate key-code lines — dramatically faster for
+large deletions (50+ chars).
+"""
+
 import logging
 import subprocess
 import threading
@@ -7,187 +15,126 @@ import pyperclip
 
 logger = logging.getLogger(__name__)
 
+_TERMINAL_BUNDLES = {
+    "com.apple.Terminal",
+    "com.googlecode.iterm2",
+    "dev.warp.Warp-Stable",
+    "com.microsoft.VSCode",
+    "com.todesktop.230313mzl4w4u92",  # Cursor
+    "com.jetbrains.pycharm",
+    "com.jetbrains.intellij",
+}
 
-# ----------------------------------------
-# APP DETECTION
-# ----------------------------------------
-def get_active_app_bundle():
 
+# ── App detection ────────────────────────────────────────
+
+def get_active_app_bundle() -> str | None:
     try:
-
-        result = subprocess.run(
-            [
-                "osascript",
-                "-e",
-                """
-                tell application "System Events"
-                    get bundle identifier of first process whose frontmost is true
-                end tell
-                """
-            ],
-            capture_output=True,
-            text=True
+        r = subprocess.run(
+            ["osascript", "-e", """
+            tell application "System Events"
+                get bundle identifier of first process whose frontmost is true
+            end tell
+            """],
+            capture_output=True, text=True,
         )
-
-        bundle = result.stdout.strip()
-
-        logger.info(
-            f"Active app bundle: {bundle}"
-        )
-
+        bundle = r.stdout.strip()
+        logger.info(f"Active app: {bundle}")
         return bundle
-
     except Exception as e:
-
         logger.exception(e)
-
         return None
 
 
-# ----------------------------------------
-# TERMINAL DETECTION
-# ----------------------------------------
 def is_terminal_app(bundle_id: str) -> bool:
-
-    terminal_apps = {
-
-        "com.apple.Terminal",
-        "com.googlecode.iterm2",
-        "dev.warp.Warp-Stable",
-
-        # VSCode terminal
-        "com.microsoft.VSCode",
-
-        # Cursor
-        "com.todesktop.230313mzl4w4u92",
-
-        # JetBrains
-        "com.jetbrains.pycharm",
-        "com.jetbrains.intellij",
-    }
-
-    return bundle_id in terminal_apps
+    return bundle_id in _TERMINAL_BUNDLES
 
 
-# ----------------------------------------
-# CLIPBOARD PASTE
-# ----------------------------------------
+# ── Clipboard paste ──────────────────────────────────────
+
 def inject_via_clipboard(text: str) -> bool:
-
-    logger.info(
-        "Using clipboard injection"
-    )
-
+    logger.info("Clipboard injection")
     try:
-
-        old_clipboard = pyperclip.paste()
-
+        old = pyperclip.paste()
         pyperclip.copy(text)
-
         time.sleep(0.05)
-
-        subprocess.run([
-            "osascript",
-            "-e",
-            """
+        subprocess.run(["osascript", "-e", """
             tell application "System Events"
                 keystroke "v" using command down
             end tell
-            """
-        ])
+        """])
 
-        # Restore old clipboard later
-        def restore_clipboard():
-
+        def _restore():
             time.sleep(1)
+            pyperclip.copy(old)
 
-            pyperclip.copy(old_clipboard)
-
-            logger.info(
-                "Clipboard restored"
-            )
-
-        threading.Thread(
-            target=restore_clipboard,
-            daemon=True
-        ).start()
-
+        threading.Thread(target=_restore, daemon=True).start()
         return True
-
     except Exception as e:
-
         logger.exception(e)
-
         return False
 
 
-# ----------------------------------------
-# DIRECT KEYSTROKE TYPING
-# ----------------------------------------
+# ── Direct keystroke ─────────────────────────────────────
+
 def inject_via_typing(text: str) -> bool:
-
-    logger.info(
-        "Using direct typing injection"
-    )
-
+    logger.info("Typing injection")
     try:
-
-        safe_text = (
-            text
-            .replace("\\", "\\\\")
-            .replace('"', '\\"')
-        )
-
-        subprocess.run([
-            "osascript",
-            "-e",
-            f'''
+        safe = text.replace("\\", "\\\\").replace('"', '\\"')
+        subprocess.run(["osascript", "-e", f"""
             tell application "System Events"
-                keystroke "{safe_text}"
+                keystroke "{safe}"
             end tell
-            '''
-        ])
-
+        """])
         return True
-
     except Exception as e:
-
         logger.exception(e)
-
         return False
 
 
-# ----------------------------------------
-# SMART INJECTION
-# ----------------------------------------
+# ── Backspace ────────────────────────────
+
+def backspace(n: int):
+    """
+    Send n ⌫ keystrokes using an AppleScript repeat loop.
+
+    One subprocess call regardless of n → O(1) latency, not O(n).
+    Batched into chunks of BACKSPACE_BATCH_SIZE to keep the
+    AppleScript string short even for very large n.
+    """
+    from config import BACKSPACE_BATCH_SIZE
+
+    if n <= 0:
+        return
+
+    logger.info(f"Backspace ×{n}")
+
+    remaining = n
+    while remaining > 0:
+        batch = min(remaining, BACKSPACE_BATCH_SIZE)
+        script = (
+            f'tell application "System Events"\n'
+            f'    repeat {batch} times\n'
+            f'        key code 51\n'
+            f'    end repeat\n'
+            f'end tell'
+        )
+        try:
+            subprocess.run(["osascript", "-e", script])
+        except Exception as e:
+            logger.exception(e)
+            break
+        remaining -= batch
+
+
+# ── Smart inject ─────────────────────────────────────────
+
 def inject_text(text: str):
-
     bundle = get_active_app_bundle()
-
     if bundle and is_terminal_app(bundle):
-
-        logger.info(
-            "Terminal-like app detected"
-        )
-
         success = inject_via_typing(text)
-
     else:
-
-        logger.info(
-            "Standard app detected"
-        )
-
         success = inject_via_clipboard(text)
 
-    if success:
-
-        logger.info(
-            "Text injection successful"
-        )
-
-    else:
-
-        logger.error(
-            "All injection strategies failed"
-        )
+    if not success:
+        logger.error("All injection strategies failed")

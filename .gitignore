@@ -1,0 +1,52 @@
+# ── Python ────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.eggs/
+
+# ── Virtual environments ───────────────────────────────────
+venv/
+.venv/
+env/
+.env/
+
+# ── macOS ─────────────────────────────────────────────────
+.DS_Store
+.AppleDouble
+.LSOverride
+Icon?
+._*
+.Spotlight-V100
+.Trashes
+
+# ── IDE / editors ─────────────────────────────────────────
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.cursor/
+
+# ── Logs & temp ───────────────────────────────────────────
+*.log
+*.tmp
+/tmp/
+
+# ── App runtime data ──────────────────────────────────────
+# Cross-session context stored in home dir, not repo
+# ~/.wispr_clone/ is outside repo — nothing to ignore here
+
+# ── Audio scratch files ────────────────────────────────────
+*.wav
+*.mp3
+*.flac
+*.ogg
+
+# ── Model cache (faster-whisper downloads here) ────────────
+# models are cached in ~/.cache/huggingface — not in repo
