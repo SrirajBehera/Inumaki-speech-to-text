@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "inumaki"
+version = "0.1.0"
+description = "Inumaki — Production-grade streaming dictation engine (cursedspeech start)"
+requires-python = ">=3.13"
+readme = "README.md"
+
+[project.scripts]
+cursedspeech = "app:main"
+
+[tool.setuptools]
+py-modules = [
+    "app",
+    "audio_processing",
+    "config",
+    "context_memory",
+    "correction_engine",
+    "formatting",
+    "hotkeys",
+    "injector",
+    "llm",
+    "overlay",
+    "punctuation",
+    "recorder",
+    "streaming_engine",
+    "transcribe",
+    "vad",
+]

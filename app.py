@@ -1,11 +1,11 @@
 """
-app.py — Wispr Clone orchestrator.
+app.py — Inumaki orchestrator.
 
-CLI flags
-─────────
-  python app.py                  Normal mode (streaming + final inject)
-  python app.py --final-only     Partials shown in overlay only; only
-                                 final text is injected into the app
+CLI flags (via `cursedspeech` entry point)
+──────────────────────────────────────────
+  cursedspeech start                  Normal mode (streaming + final inject)
+  cursedspeech start --final-only     Partials shown in overlay only; only
+                                      final text is injected into the app
 """
 
 import argparse
@@ -43,8 +43,18 @@ logger = logging.getLogger(__name__)
 # ── Argument parsing (done before rumps starts) ───────────
 
 def _parse_args():
-    parser = argparse.ArgumentParser(description="Wispr Clone")
-    parser.add_argument(
+    parser = argparse.ArgumentParser(
+        prog="cursedspeech",
+        description="Inumaki — Production-grade streaming dictation engine (cursedspeech start)",
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    # ── start subcommand ──────────────────────────────
+    start_parser = subparsers.add_parser(
+        "start",
+        help="Start the Inumaki dictation engine.",
+    )
+    start_parser.add_argument(
         "--final-only",
         action="store_true",
         help=(
@@ -57,10 +67,11 @@ def _parse_args():
 
 # ── App ──────────────────────────────────────────────────
 
-class WisprClone(rumps.App):
+class InumakiApp(rumps.App):
 
     def __init__(self, final_only: bool = False):
-        super().__init__("🎙️", quit_button=None)
+        super().__init__("Inumaki", quit_button=None)
+        self.title = "🎙️"
 
         self._llm_enabled = False
         self._streaming_enabled = not final_only
@@ -72,7 +83,7 @@ class WisprClone(rumps.App):
         self.llm_menu = rumps.MenuItem("✨ LLM Text Repair: OFF", callback=self.toggle_llm)
         self.streaming_menu = rumps.MenuItem("⚡️ Live Streaming: ON" if self._streaming_enabled else "⚡️ Live Streaming: OFF", callback=self.toggle_streaming)
         
-        self.quit_menu = rumps.MenuItem("Quit Wispr", callback=self.quit_app)
+        self.quit_menu = rumps.MenuItem("Quit Inumaki", callback=self.quit_app)
         
         self.menu = [
             self.toggle_menu,
@@ -132,7 +143,7 @@ class WisprClone(rumps.App):
         
         self._overlay.update_flags(self._streaming_enabled, self._llm_enabled)
 
-        logger.info(f"Wispr Clone ready [mode={'final-only' if final_only else 'streaming'}]")
+        logger.info(f"Inumaki (cursedspeech start) ready [mode={'final-only' if final_only else 'streaming'}]")
 
     # ── UI Callbacks ───────────────────────────────────────
 
@@ -292,8 +303,11 @@ class WisprClone(rumps.App):
                 os.unlink(tmp_path)
             logger.info("[Final] cleanup complete")
 
-    # ── Entry point ──────────────────────────────────────────
+def main():
+    """Console-scripts entry point: `cursedspeech start [--final-only]`"""
+    args = _parse_args()
+    InumakiApp(final_only=args.final_only).run()
+
 
 if __name__ == "__main__":
-    args = _parse_args()
-    WisprClone(final_only=args.final_only).run()
+    main()

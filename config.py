@@ -37,7 +37,7 @@ BACKSPACE_BATCH_SIZE = 50
 PUNCTUATION_ENABLED = True
 
 # ── Cross-session context memory ──────────
-CONTEXT_MEMORY_PATH    = os.path.expanduser("~/.wispr_clone/context.json")
+CONTEXT_MEMORY_PATH    = os.path.expanduser("~/.inumaki/context.json")
 CONTEXT_MAX_WORDS      = 50      # words stored between sessions
 CONTEXT_MAX_AGE_HOURS  = 2       # ignore context older than this
 
